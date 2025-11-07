@@ -23,13 +23,13 @@ const server = Bun.serve({
     // API Routes
     if (url.pathname === "/api/trades") {
       if (req.method === "GET") {
-        const trades = getAllTrades();
+        const trades = await getAllTrades();
         return new Response(JSON.stringify(trades), { headers });
       }
 
       if (req.method === "POST") {
         const body = await req.json();
-        const result = addTrade(body);
+        const result = await addTrade(body);
         return new Response(JSON.stringify({ success: true, id: result.lastInsertRowid }), { headers });
       }
     }
@@ -38,24 +38,24 @@ const server = Bun.serve({
       const id = parseInt(url.pathname.split("/")[3]);
 
       if (req.method === "GET") {
-        const trade = getTrade(id);
+        const trade = await getTrade(id);
         return new Response(JSON.stringify(trade), { headers });
       }
 
       if (req.method === "PUT") {
         const body = await req.json();
-        updateTrade(id, body);
+        await updateTrade(id, body);
         return new Response(JSON.stringify({ success: true }), { headers });
       }
 
       if (req.method === "DELETE") {
-        deleteTrade(id);
+        await deleteTrade(id);
         return new Response(JSON.stringify({ success: true }), { headers });
       }
     }
 
     if (url.pathname === "/api/stats" && req.method === "GET") {
-      const stats = getTradeStats();
+      const stats = await getTradeStats();
       return new Response(JSON.stringify(stats), { headers });
     }
 

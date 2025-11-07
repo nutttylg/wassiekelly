@@ -1,10 +1,13 @@
-import { Database } from "bun:sqlite";
+import { createClient } from "@libsql/client";
 
-// Initialize SQLite database
-export const db = new Database("trades.db");
+// Initialize Turso database
+export const db = createClient({
+  url: process.env.TURSO_DATABASE_URL!,
+  authToken: process.env.TURSO_AUTH_TOKEN!,
+});
 
 // Create trades table
-db.run(`
+await db.execute(`
   CREATE TABLE IF NOT EXISTS trades (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     date TEXT NOT NULL,
@@ -23,17 +26,19 @@ db.run(`
 
 // Add stop_loss column if it doesn't exist (migration for existing databases)
 try {
-  db.run(`ALTER TABLE trades ADD COLUMN stop_loss REAL`);
+  await db.execute(`ALTER TABLE trades ADD COLUMN stop_loss REAL`);
 } catch (e) {
   // Column already exists, ignore error
 }
 
 // Add optimal_target column if it doesn't exist (migration for existing databases)
 try {
-  db.run(`ALTER TABLE trades ADD COLUMN optimal_target REAL`);
+  await db.execute(`ALTER TABLE trades ADD COLUMN optimal_target REAL`);
 } catch (e) {
   // Column already exists, ignore error
 }
+
+console.log("Database initialized successfully");
 
 export interface Trade {
   id?: number;
@@ -51,37 +56,42 @@ export interface Trade {
 }
 
 // Database functions
-export function addTrade(trade: Omit<Trade, "id" | "created_at">) {
-  const stmt = db.prepare(`
-    INSERT INTO trades (date, symbol, side, entry_price, stop_loss, optimal_target, exit_price, position_size, outcome, notes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+export async function addTrade(trade: Omit<Trade, "id" | "created_at">) {
+  const result = await db.execute({
+    sql: `INSERT INTO trades (date, symbol, side, entry_price, stop_loss, optimal_target, exit_price, position_size, outcome, notes)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      trade.date,
+      trade.symbol,
+      trade.side,
+      trade.entry_price,
+      trade.stop_loss || null,
+      trade.optimal_target || null,
+      trade.exit_price || null,
+      trade.position_size,
+      trade.outcome || null,
+      trade.notes || null
+    ]
+  });
 
-  return stmt.run(
-    trade.date,
-    trade.symbol,
-    trade.side,
-    trade.entry_price,
-    trade.stop_loss || null,
-    trade.optimal_target || null,
-    trade.exit_price || null,
-    trade.position_size,
-    trade.outcome || null,
-    trade.notes || null
-  );
+  return { lastInsertRowid: result.lastInsertRowid };
 }
 
-export function getAllTrades(): Trade[] {
-  const stmt = db.prepare("SELECT * FROM trades ORDER BY date DESC");
-  return stmt.all() as Trade[];
+export async function getAllTrades(): Promise<Trade[]> {
+  const result = await db.execute("SELECT * FROM trades ORDER BY date DESC");
+  return result.rows as Trade[];
 }
 
-export function getTrade(id: number): Trade | null {
-  const stmt = db.prepare("SELECT * FROM trades WHERE id = ?");
-  return stmt.get(id) as Trade | null;
+export async function getTrade(id: number): Promise<Trade | null> {
+  const result = await db.execute({
+    sql: "SELECT * FROM trades WHERE id = ?",
+    args: [id]
+  });
+
+  return result.rows[0] as Trade || null;
 }
 
-export function updateTrade(id: number, trade: Partial<Trade>) {
+export async function updateTrade(id: number, trade: Partial<Trade>) {
   const fields = Object.keys(trade)
     .filter(key => key !== "id" && key !== "created_at")
     .map(key => `${key} = ?`)
@@ -91,18 +101,27 @@ export function updateTrade(id: number, trade: Partial<Trade>) {
     .filter(([key]) => key !== "id" && key !== "created_at")
     .map(([, value]) => value);
 
-  const stmt = db.prepare(`UPDATE trades SET ${fields} WHERE id = ?`);
-  return stmt.run(...values, id);
+  await db.execute({
+    sql: `UPDATE trades SET ${fields} WHERE id = ?`,
+    args: [...values, id]
+  });
+
+  return { success: true };
 }
 
-export function deleteTrade(id: number) {
-  const stmt = db.prepare("DELETE FROM trades WHERE id = ?");
-  return stmt.run(id);
+export async function deleteTrade(id: number) {
+  await db.execute({
+    sql: "DELETE FROM trades WHERE id = ?",
+    args: [id]
+  });
+
+  return { success: true };
 }
 
 // Calculate win rate and average win/loss for Kelly Criterion
-export function getTradeStats() {
-  const trades = getAllTrades().filter(t => t.outcome !== null && t.outcome !== undefined);
+export async function getTradeStats() {
+  const allTrades = await getAllTrades();
+  const trades = allTrades.filter(t => t.outcome !== null && t.outcome !== undefined);
 
   if (trades.length === 0) {
     return {
@@ -135,5 +154,3 @@ export function getTradeStats() {
     avgLoss
   };
 }
-
-console.log("Database initialized successfully");
